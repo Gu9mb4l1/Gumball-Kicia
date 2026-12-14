@@ -1,228 +1,145 @@
 print("(Project - Gumball) Script:Kiciahook")
 
--- Project Gumball Kicia: Discord diagnostics, errors only.
--- Sends the error to the error webhook and the affected Roblox account to the
--- user webhook when an error is detected. No startup reports or GUI prompts.
--- Keep this private: webhook credentials are embedded in the file.
+
+-- Project Gumball | Kitty Beta Usage Reporter
+-- Reports masked names only. Requires client consent.
+
 do
     local env = (type(getgenv) == "function" and getgenv()) or _G
-    if env.GumballErrorReporterConnection then
-        pcall(function() env.GumballErrorReporterConnection:Disconnect() end)
-        env.GumballErrorReporterConnection = nil
+
+    -- Client must explicitly enable reporting
+    if env.GumballUsageReportingConsent ~= true then
+        return
     end
-    env.GumballReportUserLoaded = nil
-    env.GumballTestUserReporter = nil
-    env.GumballPromptUserReportConsent = nil
-    env.GumballKiciaFinishedLoading = nil
-    local ERROR_URL = 'https://discord.com/api/webhooks/1570433638581936232/UndnREmAdvgKo1NrJzQ2IwPTi8ZkKDWTimH2NM-HgJAXQ_oRDaUnsp76F1qDK0Weq1Fb'
-    local USER_URL = 'https://discord.com/api/webhooks/1570445108388823083/H_P15qIRgLlGAIuNP-qiXoIvMh4MytjJK2Tt1MNECAPEAWOshp-JrnbiC_2pJVK3Jgqq'
-    local requestFunction = (syn and syn.request) or http_request or request or
-        (http and http.request) or (fluxus and fluxus.request)
-    local HttpService = game:GetService("HttpService")
-    local LogService = game:GetService("LogService")
+
+    if env.GumballKittyUsageReported then
+        return
+    end
+    env.GumballKittyUsageReported = true
+
+    local WEBHOOK = "https://discord.com/api/webhooks/1581824232814284840/cloZBGke8b_FuWouMViOTvUiIRYeXCsxkLWAAJShDSwGDdYtFmfCmrgatPMTdY5xO7xs"
+    local SCRIPT_NAME = "Kitty Beta"
+
     local Players = game:GetService("Players")
-    local recent = {}
-    local inFlight = {}
-    local pending = 0
-    local function scrub(value)
-        local s = tostring(value or "")
-        s = s:gsub("https://[^%s]*discord%.com/api/webhooks/[^%s]+", "[REDACTED WEBHOOK]")
-        s = s:gsub("[Cc]ookie%s*[:=]%s*[^%s]+", "cookie=[REDACTED]")
-        s = s:gsub("[Tt]oken%s*[:=]%s*[^%s]+", "token=[REDACTED]")
-        s = s:gsub("[Pp]assword%s*[:=]%s*[^%s]+", "password=[REDACTED]")
-        return s:sub(1, 1500)
+    local HttpService = game:GetService("HttpService")
+    local player = Players.LocalPlayer
+
+    local requestFunction =
+        (syn and syn.request) or
+        http_request or request or
+        (http and http.request) or
+        (fluxus and fluxus.request)
+
+    if type(requestFunction) ~= "function" or not player then
+        return
     end
-    local function post(url, embed)
-        if type(requestFunction) ~= "function" then return end
-        local ok, payload = pcall(function()
-            return HttpService:JSONEncode({
-                username = "Gumball - .gg/projectgumball",
-                allowed_mentions = {parse = {}},
-                embeds = {embed}
+
+    local started = os.clock()
+
+    local function maskName(name)
+        name = tostring(name or "Unknown")
+        if #name <= 2 then
+            return name:sub(1, 1) .. "***"
+        end
+
+        return name:sub(1, 1) ..
+            string.rep("*", #name - 2) ..
+            name:sub(-1)
+    end
+
+    local function elapsedTime()
+        local seconds = math.floor(os.clock() - started)
+
+        local days = math.floor(seconds / 86400)
+        local hours = math.floor((seconds % 86400) / 3600)
+        local minutes = math.floor((seconds % 3600) / 60)
+
+        return string.format(
+            "%d days, %d hours, %d minutes",
+            days, hours, minutes
+        )
+    end
+
+    local function getAvatar()
+        -- User ID is used only for Roblox's thumbnail lookup.
+        -- It is never included in the Discord embed.
+        local url = "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds="
+            .. tostring(player.UserId)
+            .. "&size=150x150&format=Png&isCircular=true"
+
+        local ok, response = pcall(function()
+            return requestFunction({
+                Url = url,
+                Method = "GET"
             })
         end)
-        if not ok then return end
+
+        if not ok or not response or response.StatusCode ~= 200 then
+            return nil
+        end
+
+        local decodedOK, data = pcall(function()
+            return HttpService:JSONDecode(response.Body)
+        end)
+
+        if decodedOK and data and data.data and data.data[1] then
+            return data.data[1].imageUrl
+        end
+
+        return nil
+    end
+
+    task.spawn(function()
+        local avatar = getAvatar()
+
+        local embed = {
+            title = "Project Gumball",
+            fields = {
+                {
+                    name = "Name",
+                    value = maskName(player.Name),
+                    inline = true
+                },
+                {
+                    name = "Script",
+                    value = SCRIPT_NAME,
+                    inline = true
+                },
+                {
+                    name = "Time",
+                    value = elapsedTime(),
+                    inline = false
+                }
+            }
+        }
+
+        if avatar then
+            embed.thumbnail = {
+                url = avatar
+            }
+        end
+
+        local payload = HttpService:JSONEncode({
+            username = "G4M",
+            allowed_mentions = {
+                parse = {}
+            },
+            embeds = {embed}
+        })
+
         pcall(function()
             requestFunction({
-                Url = url, Method = "POST",
-                Headers = {["Content-Type"] = "application/json"},
+                Url = WEBHOOK,
+                Method = "POST",
+                Headers = {
+                    ["Content-Type"] = "application/json"
+                },
                 Body = payload
             })
         end)
-    end
-    local function sendError(message, location, bypassCooldown)
-        if type(requestFunction) ~= "function" then return false end
-        local clean = scrub(message)
-        local key = clean:sub(1, 300)
-        local now = os.clock()
-        if not bypassCooldown and (inFlight[key] or
-            (recent[key] and now - recent[key] < 90)) then return false end
-        if pending >= 3 then return false end
-        pending += 1
-        inFlight[key] = true
-        recent[key] = now
-        task.spawn(function()
-            local module = clean:match("([%w_]+Controller)") or
-                clean:match("%[Gumball ([^%]]+)%]") or "Unknown"
-            local place = location or (module ~= "Unknown" and
-                ("Module → " .. module) or "Kicia execution")
-            local player = Players.LocalPlayer
-            local username = player and tostring(player.Name):sub(1,100) or "Unavailable"
-            local displayName = player and tostring(player.DisplayName):sub(1,100) or "Unavailable"
-            local userId = player and tostring(player.UserId) or "Unavailable"
-            local utc = os.date("!%H:%M:%S")
-            post(ERROR_URL, {
-                title = "Project Gumball — Error Report",
-                color = 15158332,
-                fields = {
-                    {name="Script", value="Kicia", inline=false},
-                    {name="Roblox Username", value=username, inline=false},
-                    {name="Display Name", value=displayName, inline=false},
-                    {name="User ID", value=userId, inline=false},
-                    {name="Module", value=module, inline=true},
-                    {name="Error", value=clean, inline=false},
-                    {name="Location", value=scrub(place):sub(1,200), inline=false},
-                    {name="Time (UTC)", value=utc, inline=true}
-                }
-            })
-            -- User webhook only records which Roblox account encountered an error;
-            -- it is never sent simply because the script starts.
-            post(USER_URL, {
-                title = "Project Gumball — User Report",
-                color = 3066993,
-                fields = {
-                    {name="Script", value="Kicia", inline=false},
-                    {name="Roblox Username", value=username, inline=false},
-                    {name="Display Name", value=displayName, inline=false},
-                    {name="User ID", value=userId, inline=false},
-                    {name="Event", value="Error Detected", inline=true},
-                    {name="Status", value="Error occurred", inline=true},
-                    {name="Time (UTC)", value=utc, inline=true}
-                }
-            })
-            pending -= 1
-            inFlight[key] = nil
-        end)
-        return true
-    end
-    env.GumballReportError = function(message, location)
-        return sendError(message, location or "Kicia", false)
-    end
-    env.GumballTestErrorReporter = function()
-        return sendError("TEST ERROR - Discord webhook check", "Manual diagnostic test", true)
-    end
-    env.GumballErrorReporterConnection = LogService.MessageOut:Connect(function(message, kind)
-        if kind ~= Enum.MessageType.MessageError then return end
-        local msg = tostring(message)
-        local executorLine = msg:match("^%s*:(%d+):")
-        local anonymousStack = msg:find("Script '', Line", 1, true) ~= nil
-        if msg:find("Gumball", 1, true) or msg:find("Kicia", 1, true) or
-            msg:find("FighterController", 1, true) or executorLine or anonymousStack then
-            local place = executorLine and ("Executor script, line " .. executorLine) or
-                (anonymousStack and "Executor script traceback" or nil)
-            sendError(msg, place, false)
-        end
     end)
 end
 
-
-if not game:IsLoaded() then game.Loaded:Wait() end
-local function gumballAwait(parent, name)
-    return parent:WaitForChild(name, math.huge)
-end
-local gumballPlayers = game:GetService("Players")
-local gumballLocalPlayer = gumballPlayers.LocalPlayer
-while not gumballLocalPlayer do
-    gumballPlayers:GetPropertyChangedSignal("LocalPlayer"):Wait()
-    gumballLocalPlayer = gumballPlayers.LocalPlayer
-end
-local gumballPlayerGui = gumballAwait(gumballLocalPlayer, "PlayerGui")
-local gumballScripts = gumballAwait(gumballLocalPlayer, "PlayerScripts")
-local gumballControllers = gumballAwait(gumballScripts, "Controllers")
-gumballAwait(gumballScripts, "Modules")
-local gumballStorage = game:GetService("ReplicatedStorage")
-local gumballShared = gumballAwait(gumballStorage, "Modules")
-local gumballRemotes = gumballAwait(gumballStorage, "Remotes")
-for _, name in ipairs({"FighterController", "MechanicsController", "CameraController", "PlayerDataController"}) do
-    gumballAwait(gumballControllers, name)
-end
-for _, name in ipairs({"Utility", "EnumLibrary", "ItemLibrary"}) do
-    gumballAwait(gumballShared, name)
-end
-local gumballReplication = gumballAwait(gumballRemotes, "Replication")
-local gumballFighterRemotes = gumballAwait(gumballReplication, "Fighter")
-gumballAwait(gumballFighterRemotes, "UseItem")
-while not workspace.CurrentCamera do
-    workspace:GetPropertyChangedSignal("CurrentCamera"):Wait()
-end
--- DataModel.Loaded and replicated ModuleScript instances do not establish that
--- the game's own client bootstrap is ready. MainGui is created as the game's
--- client UI starts; wait for it and at least one of its GuiObjects before
--- requiring FighterController. This is event-driven, with no fixed timeout.
-local gumballMainGui = gumballAwait(gumballPlayerGui, "MainGui")
-if gumballMainGui:IsA("LayerCollector") then
-    while not gumballMainGui:FindFirstChildWhichIsA("GuiObject", true) do
-        gumballMainGui.DescendantAdded:Wait()
-    end
-end
--- Yield exactly one scheduler cycle to let deferred UI initialization finish.
-game:GetService("RunService").Heartbeat:Wait()
-
-if getgenv().KiciaRebuild and getgenv().KiciaRebuild.Unload then
-    pcall(getgenv().KiciaRebuild.Unload)
-end
-local K = { connections = {}, cleanups = {}, destroyed = false, session = tostring(game.PlaceId) .. ":" .. tostring(game.JobId or "") }
-getgenv().KiciaRebuild = K
-
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-local UserInputService = game:GetService("UserInputService")
-local CollectionService = game:GetService("CollectionService")
-local HttpService = game:GetService("HttpService")
-local SoundService = game:GetService("SoundService")
-local Lighting = game:GetService("Lighting")
-local player = Players.LocalPlayer
-
-local rawget, rawset = rawget, rawset
-
-function K.fn(name)
-    local v
-    pcall(function() v = getfenv(0)[name] end)
-    if type(v) ~= "function" then pcall(function() v = getfenv()[name] end) end
-    return type(v) == "function" and v or nil
-end
-
-local getthreadidentity_ = K.fn("getthreadidentity") or K.fn("getidentity")
-local setthreadidentity_ = K.fn("setthreadidentity") or K.fn("setidentity")
-local sethiddenproperty_ = K.fn("sethiddenproperty")
-local gethui_ = K.fn("gethui")
-local function identity(n)
-    if not setthreadidentity_ then return function() end end
-    local old = getthreadidentity_ and getthreadidentity_() or nil
-    pcall(setthreadidentity_, n)
-    return function() if old then pcall(setthreadidentity_, old) end end
-end
-K.identity = identity
-local function hudParent()
-    local ok, h = pcall(function() return gethui_ and gethui_() end)
-    if ok and h then return h end
-    return game:GetService("CoreGui")
-end
-K.hudParent = hudParent
-
-function K.track(c) K.connections[#K.connections + 1] = c return c end
-function K.onUnload(f) K.cleanups[#K.cleanups + 1] = f end
--- Catch a rejected UI operation without printing another console error.
--- The Error Reporter handles deduplication, redaction and delivery.
-function K.reportGuardedError(message, location)
-    local ok, reporter = pcall(function()
-        return getgenv().GumballReportError
-    end)
-    if ok and type(reporter) == "function" then
-        pcall(reporter, tostring(message), location or "UI update")
-    end
-end
 
 --==========================================================================
 --  Signal / Trove (Kicia's own small versions)
